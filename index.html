@@ -45,6 +45,20 @@
             font-size: 1.2rem;
             border-bottom: 1px solid #323238;
             padding-bottom: 10px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .status-badge {
+            font-size: 0.75rem;
+            padding: 3px 8px;
+            border-radius: 4px;
+            background-color: #323238;
+            color: var(--text-muted);
+        }
+        .status-badge.active {
+            background-color: #1b3b2b;
+            color: var(--success);
         }
         .control-group { margin-bottom: 15px; }
         label { display: block; margin-bottom: 5px; font-size: 0.9rem; color: var(--text-muted); }
@@ -64,8 +78,8 @@
         /* Sliders de Timbre */
         .slider-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
         .slider-row label { margin: 0; width: 35%; color: var(--text-main); }
-        .slider-row input[type="range"] { width: 48%; accent-color: var(--accent); cursor: pointer; }
-        .slider-row span { width: 15%; text-align: right; font-size: 0.85rem; color: var(--text-muted); }
+        .slider-row input[type="range"] { width: 45%; accent-color: var(--accent); cursor: pointer; }
+        .slider-row span { width: 18%; text-align: right; font-size: 0.85rem; color: var(--text-muted); }
 
         /* Pads */
         .pads-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px; }
@@ -108,7 +122,7 @@
     <div class="studio-grid">
         <!-- 1. ENTRADA E SAÍDA -->
         <div class="panel">
-            <h2>1. Conexões de Áudio</h2>
+            <h2>1. Conexões <span id="engineStatus" class="status-badge">Motor: OFF</span></h2>
             <div class="control-group">
                 <button id="btnDetectar">🔍 Detectar Dispositivos</button>
             </div>
@@ -127,32 +141,33 @@
 
         <!-- 2. TIMBRE E GANHO -->
         <div class="panel">
-            <h2>2. Ganho e Timbre de Voz</h2>
+            <h2>2. Ganho e Timbre</h2>
             <div class="slider-row">
                 <label>Ganho Mic</label>
-                <input type="range" id="gainMic" min="0" max="2.5" step="0.1" value="1">
+                <input type="range" id="gainMic" min="0" max="3" step="0.1" value="1">
                 <span id="valGain">1.0x</span>
             </div>
             <div class="slider-row">
-                <label>Graves (150Hz)</label>
-                <input type="range" id="eqLow" min="-15" max="15" step="1" value="0">
+                <label>Graves (200Hz)</label>
+                <input type="range" id="eqLow" min="-25" max="25" step="1" value="0">
                 <span id="valLow">0 dB</span>
             </div>
             <div class="slider-row">
                 <label>Médios (1kHz)</label>
-                <input type="range" id="eqMid" min="-15" max="15" step="1" value="0">
+                <input type="range" id="eqMid" min="-25" max="25" step="1" value="0">
                 <span id="valMid">0 dB</span>
             </div>
             <div class="slider-row">
-                <label>Agudos (3.5kHz)</label>
-                <input type="range" id="eqHigh" min="-15" max="15" step="1" value="0">
+                <label>Agudos (3kHz)</label>
+                <input type="range" id="eqHigh" min="-25" max="25" step="1" value="0">
                 <span id="valHigh">0 dB</span>
             </div>
+            <button id="btnResetEq" style="background-color: #323238; font-size: 0.85rem; padding: 8px; margin-top: 5px;">🔄 Zerar Equalizador</button>
         </div>
 
         <!-- 3. PADS DE EFEITOS -->
         <div class="panel">
-            <h2>3. Pads de Efeitos (Opção A)</h2>
+            <h2>3. Pads de Efeitos</h2>
             <p style="font-size: 0.8rem; color: var(--text-muted); margin-top: -5px;">Clique para gravar do mic, clique para parar, clique para tocar.</p>
             <div class="pads-grid" id="padsContainer"></div>
         </div>
@@ -179,28 +194,32 @@
         const selectOut = document.getElementById('selectOut');
         const btnMonitor = document.getElementById('btnMonitor');
         const btnMasterRec = document.getElementById('btnMasterRec');
+        const engineStatus = document.getElementById('engineStatus');
 
-        // Inicializa o motor de áudio
-        function initAudioEngine() {
+        // Inicializa e destrava o motor de áudio
+        async function initAudioEngine() {
             if (!audioCtx) {
                 audioCtx = new (window.AudioContext || window.webkitAudioContext)();
                 
-                // Nós de processamento
                 gainNode = audioCtx.createGain();
+                gainNode.gain.value = 1.0;
                 
                 lowFilter = audioCtx.createBiquadFilter();
                 lowFilter.type = 'lowshelf';
-                lowFilter.frequency.value = 150;
+                lowFilter.frequency.value = 200;
+                lowFilter.gain.value = 0;
 
                 midFilter = audioCtx.createBiquadFilter();
                 midFilter.type = 'peaking';
                 midFilter.frequency.value = 1000;
+                midFilter.Q.value = 0.7; // Faixa mais ampla para voz
+                midFilter.gain.value = 0;
 
                 highFilter = audioCtx.createBiquadFilter();
                 highFilter.type = 'highshelf';
-                highFilter.frequency.value = 3500;
+                highFilter.frequency.value = 3000;
+                highFilter.gain.value = 0;
 
-                // Funil de gravação final
                 masterDest = audioCtx.createMediaStreamDestination();
 
                 // Encadeamento: Ganho -> Graves -> Médios -> Agudos -> Funil Master
@@ -209,13 +228,23 @@
                 midFilter.connect(highFilter);
                 highFilter.connect(masterDest);
             }
+
+            // Garante que o navegador acorde o motor de áudio
+            if (audioCtx.state === 'suspended') {
+                await audioCtx.resume();
+            }
+
+            if (audioCtx.state === 'running') {
+                engineStatus.textContent = '⚡ Motor: ATIVO';
+                engineStatus.classList.add('active');
+            }
         }
 
         // 1. Detectar Microfones e Saídas
         btnDetectar.addEventListener('click', async () => {
             try {
-                initAudioEngine();
-                // Pede permissão inicial
+                await initAudioEngine();
+                
                 const tempStream = await navigator.mediaDevices.getUserMedia({ audio: true });
                 tempStream.getTracks().forEach(track => track.stop());
 
@@ -240,15 +269,16 @@
                 btnMonitor.disabled = false;
                 btnMasterRec.disabled = false;
 
-                // Conecta automaticamente o primeiro mic da lista
-                conectarMicrofone(selectMic.value);
+                await conectarMicrofone(selectMic.value);
             } catch (err) {
-                alert('Erro ao acessar dispositivos de áudio. Verifique as permissões do navegador.');
+                alert('Erro ao acessar dispositivos de áudio: ' + err.message);
             }
         });
 
         // Conectar microfone específico
         async function conectarMicrofone(deviceId) {
+            await initAudioEngine();
+
             if (micStream) {
                 micStream.getTracks().forEach(track => track.stop());
             }
@@ -259,7 +289,7 @@
             micStream = await navigator.mediaDevices.getUserMedia({
                 audio: {
                     deviceId: deviceId ? { exact: deviceId } : undefined,
-                    echoCancellation: false, // Desliga filtros automáticos que estragam narração
+                    echoCancellation: false,
                     noiseSuppression: false,
                     autoGainControl: false
                 }
@@ -281,7 +311,8 @@
         });
 
         // Botão de Monitoração
-        btnMonitor.addEventListener('click', () => {
+        btnMonitor.addEventListener('click', async () => {
+            await initAudioEngine();
             isMonitoring = !isMonitoring;
             if (isMonitoring) {
                 highFilter.connect(audioCtx.destination);
@@ -294,23 +325,43 @@
             }
         });
 
-        // 2. Controles de Timbre e Ganho
-        function bindSlider(sliderId, labelId, suffix, callback) {
+        // 2. Controles de Timbre e Ganho (Atualização em tempo real com setTargetAtTime)
+        function bindSlider(sliderId, labelId, suffix, getNodeParam) {
             const slider = document.getElementById(sliderId);
             const label = document.getElementById(labelId);
             slider.addEventListener('input', (e) => {
                 const val = parseFloat(e.target.value);
                 label.textContent = `${val}${suffix}`;
-                if (audioCtx) callback(val);
+                if (audioCtx) {
+                    const param = getNodeParam();
+                    param.setTargetAtTime(val, audioCtx.currentTime, 0.015);
+                }
             });
         }
 
-        bindSlider('gainMic', 'valGain', 'x', (v) => gainNode.gain.value = v);
-        bindSlider('eqLow', 'valLow', ' dB', (v) => lowFilter.gain.value = v);
-        bindSlider('eqMid', 'valMid', ' dB', (v) => midFilter.gain.value = v);
-        bindSlider('eqHigh', 'valHigh', ' dB', (v) => highFilter.gain.value = v);
+        bindSlider('gainMic', 'valGain', 'x', () => gainNode.gain);
+        bindSlider('eqLow', 'valLow', ' dB', () => lowFilter.gain);
+        bindSlider('eqMid', 'valMid', ' dB', () => midFilter.gain);
+        bindSlider('eqHigh', 'valHigh', ' dB', () => highFilter.gain);
 
-        // 3. Criação dos 4 Pads Inteligentes (Máquina de Estados)
+        // Botão para zerar equalizador
+        document.getElementById('btnResetEq').addEventListener('click', () => {
+            const resets = [
+                { id: 'gainMic', label: 'valGain', val: 1, suffix: 'x', param: () => gainNode?.gain },
+                { id: 'eqLow', label: 'valLow', val: 0, suffix: ' dB', param: () => lowFilter?.gain },
+                { id: 'eqMid', label: 'valMid', val: 0, suffix: ' dB', param: () => midFilter?.gain },
+                { id: 'eqHigh', label: 'valHigh', val: 0, suffix: ' dB', param: () => highFilter?.gain }
+            ];
+            resets.forEach(r => {
+                document.getElementById(r.id).value = r.val;
+                document.getElementById(r.label).textContent = `${r.val}${r.suffix}`;
+                if (audioCtx && r.param()) {
+                    r.param().setTargetAtTime(r.val, audioCtx.currentTime, 0.015);
+                }
+            });
+        });
+
+        // 3. Criação dos 4 Pads Inteligentes
         const padsContainer = document.getElementById('padsContainer');
         for (let i = 1; i <= 4; i++) {
             const wrapper = document.createElement('div');
@@ -325,7 +376,7 @@
             clearBtn.textContent = '🗑️';
             clearBtn.title = 'Apagar som do pad';
 
-            let state = 'vazio'; // 'vazio' -> 'gravando' -> 'pronto'
+            let state = 'vazio';
             let padRecorder;
             let padChunks = [];
             let audioBuffer = null;
@@ -335,9 +386,9 @@
                     alert('Clique em "Detectar Dispositivos" primeiro!');
                     return;
                 }
+                await initAudioEngine();
 
                 if (state === 'vazio') {
-                    // Inicia gravação do efeito (captura a voz já equalizada do masterDest)
                     padChunks = [];
                     padRecorder = new MediaRecorder(masterDest.stream);
                     padRecorder.ondataavailable = e => padChunks.push(e.data);
@@ -358,11 +409,10 @@
                     padRecorder.stop();
 
                 } else if (state === 'pronto' && audioBuffer) {
-                    // Toca o som no fone E envia para o gravador master
                     const source = audioCtx.createBufferSource();
                     source.buffer = audioBuffer;
-                    source.connect(audioCtx.destination); // Você ouve no fone
-                    source.connect(masterDest);           // Vai para o audiobook final
+                    source.connect(audioCtx.destination);
+                    source.connect(masterDest);
                     source.start();
                 }
             });
@@ -381,7 +431,8 @@
         }
 
         // 4. Gravador Master do Audiobook
-        btnMasterRec.addEventListener('click', () => {
+        btnMasterRec.addEventListener('click', async () => {
+            await initAudioEngine();
             if (!masterRecorder || masterRecorder.state === 'inactive') {
                 masterChunks = [];
                 masterRecorder = new MediaRecorder(masterDest.stream);
